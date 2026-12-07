@@ -7,6 +7,7 @@ import { usePrefsStore } from "../../stores/usePrefsStore";
 import { useSelectionStore } from "../../stores/useSelectionStore";
 import { useVaultStore } from "../../stores/useVaultStore";
 import { useDragPreviewStore } from "../../stores/useDragPreviewStore";
+import { useTodoDropTargetStore } from "../../stores/useTodoDropTargetStore";
 import { docKey } from "../../document/documentSource";
 import { findPreviousSibling, type TreeNode } from "../../document/treeUtils";
 import { parseTodoMarkdown } from "../../document/todoMarkdown";
@@ -267,6 +268,11 @@ export function NoteTreeItem({ node, depth, isFiltering = false }: NoteTreeItemP
   const dropDepth = useDragPreviewStore((s) => s.depth);
   const dropIndent = { "--drop-indent": `${4 + dropDepth * 14}px` } as React.CSSProperties;
   const rowDropIndicator = dropBelowSubtree ? "none" : dropIndicator;
+  // A to-do item dragged out of the open list can be dropped on this row to
+  // move it here (see TodoEditor) — only to-do lists whose content can be
+  // read right now qualify.
+  const acceptsTodoItems = node.type === "todo" && (!node.isEncrypted || isUnlocked);
+  const isTodoDropTarget = useTodoDropTargetStore((s) => s.targetId === node.id);
 
   return (
     <div
@@ -276,9 +282,10 @@ export function NoteTreeItem({ node, depth, isFiltering = false }: NoteTreeItemP
     >
       <div
         ref={setDroppableNodeRef}
+        data-todo-drop-id={acceptsTodoItems ? node.id : undefined}
         {...attributes}
         {...listeners}
-        className={`tree-item__row${isSelected ? " tree-item__row--selected" : ""}${isMenuOpen ? " tree-item__row--menu-open" : ""}${rowDropIndicator !== "none" ? ` tree-item__row--drop-${rowDropIndicator}` : ""}`}
+        className={`tree-item__row${isSelected ? " tree-item__row--selected" : ""}${isMenuOpen ? " tree-item__row--menu-open" : ""}${rowDropIndicator !== "none" ? ` tree-item__row--drop-${rowDropIndicator}` : ""}${isTodoDropTarget ? " tree-item__row--drop-inside" : ""}`}
         style={{ paddingLeft: 4 + depth * 14, ...(rowDropIndicator !== "none" ? dropIndent : {}) }}
         tabIndex={0}
         role="treeitem"

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Plus, Trash2, X } from "lucide-react";
 import {
   closestCenter,
@@ -6,7 +7,10 @@ import {
   PointerSensor,
   useSensor,
   useSensors,
+  type ClientRect,
+  type CollisionDetection,
   type DragEndEvent,
+  type DragMoveEvent,
 } from "@dnd-kit/core";
 import { arrayMove, SortableContext, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import {
@@ -22,6 +26,10 @@ import {
   type TodoNote,
 } from "../../document/todoMarkdown";
 import { TodoItemRow } from "./TodoItemRow";
+import { useDocumentStore } from "../../document/documentStore";
+import { appendItemToTodoNote } from "../../document/moveTodoItem";
+import { useTodoDropTargetStore } from "../../stores/useTodoDropTargetStore";
+import { useToastStore } from "../../stores/useToastStore";
 
 interface TodoEditorProps {
   noteId: string;
@@ -45,6 +53,23 @@ const UNDO_TITLES: Record<Deletion["kind"], string> = {
   items: "Restore the deleted completed tasks",
   note: "Restore the last deleted note",
 };
+
+/** The to-do list in the tree (other than `currentNoteId`) under a viewport
+ * point, if any — see NoteTreeItem's data-todo-drop-id. */
+function todoDropTargetAt(x: number, y: number, currentNoteId: string): string | null {
+  for (const el of document.elementsFromPoint(x, y)) {
+    const row = el.closest<HTMLElement>("[data-todo-drop-id]");
+    if (row) {
+      const id = row.dataset.todoDropId ?? null;
+      return id === currentNoteId ? null : id;
+    }
+  }
+  return null;
+}
+
+function isPointInRect(x: number, y: number, rect: DOMRect | ClientRect | undefined): boolean {
+  return !!rect && x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+}
 
 const SORT_MODES: { mode: SortMode; label: string }[] = [
   { mode: "manual", label: "Manual" },
@@ -75,13 +100,19 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
     }
   }, [pendingScrollId, doc.items]);
 
+  // Latest doc, for code that finishes after an await (moving an item to
+  // an encrypted list) and so can't trust the `doc` it closed over.
+  const docRef = useRef(doc);
+  docRef.current = doc;
+
   function updateDoc(next: TodoDoc) {
+    docRef.current = next;
     setDoc(next);
     onChange(serializeTodoMarkdown(next));
   }
 
   function updateItems(items: TodoItem[]) {
-    updateDoc({ ...doc, items });
+    updateDoc({ ...docRef.current, items });
   }
 
   function mapItem(itemId: string, fn: (item: TodoItem) => TodoItem) {
@@ -164,8 +195,63 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
   );
 
+  // Dragging an item out of the list and over a to-do list in the tree
+  // moves it there on drop. While the pointer is over such a list, nothing
+  // in this list is a drop target, so the rows settle back into place.
+  const treeTargetRef = useRef<string | null>(null);
+  const collisionDetection: CollisionDetection = (args) => {
+    const p = args.pointerCoordinates;
+    const target =
+      p && !isPointInRect(p.x, p.y, listRef.current?.getBoundingClientRect())
+        ? todoDropTargetAt(p.x, p.y, noteId)
+        : null;
+    // Only noted here: dnd-kit runs this while rendering, so the tree's
+    // highlight is updated from handleDragMove instead.
+    treeTargetRef.current = target;
+    return target ? [] : closestCenter(args);
+  };
+
+  // Where the pointer is while it's outside the list, so a copy of the
+  // dragged item can follow it there (the row itself is clipped by the
+  // list's scroll area).
+  const [ghost, setGhost] = useState<{ x: number; y: number; text: string } | null>(null);
+
+  function handleDragMove(event: DragMoveEvent) {
+    const start = event.activatorEvent as PointerEvent;
+    const x = start.clientX + event.delta.x;
+    const y = start.clientY + event.delta.y;
+    useTodoDropTargetStore.getState().setTarget(treeTargetRef.current);
+    if (isPointInRect(x, y, listRef.current?.getBoundingClientRect())) {
+      setGhost(null);
+    } else {
+      const text = docRef.current.items.find((i) => i.id === event.active.id)?.text ?? "";
+      setGhost({ x, y, text });
+    }
+  }
+
+  function endDrag() {
+    treeTargetRef.current = null;
+    useTodoDropTargetStore.getState().setTarget(null);
+    setGhost(null);
+  }
+
+  async function moveItemToList(itemId: string, targetId: string) {
+    const item = docRef.current.items.find((i) => i.id === itemId);
+    if (!item) return;
+    if (!(await appendItemToTodoNote(targetId, item))) return;
+    updateItems(docRef.current.items.filter((i) => i.id !== itemId));
+    const title = useDocumentStore.getState().doc?.notes.find((n) => n.id === targetId)?.title;
+    if (title) useToastStore.getState().show(`Moved to "${title}"`);
+  }
+
   function handleDragEnd(event: DragEndEvent) {
+    const treeTarget = treeTargetRef.current;
+    endDrag();
     const { active, over } = event;
+    if (treeTarget) {
+      void moveItemToList(String(active.id), treeTarget);
+      return;
+    }
     if (!over || active.id === over.id) return;
     const oldIndex = doc.items.findIndex((item) => item.id === active.id);
     const newIndex = doc.items.findIndex((item) => item.id === over.id);
@@ -243,8 +329,10 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
         ) : (
           <DndContext
             sensors={sensors}
-            collisionDetection={closestCenter}
+            collisionDetection={collisionDetection}
+            onDragMove={handleDragMove}
             onDragEnd={handleDragEnd}
+            onDragCancel={endDrag}
           >
             <SortableContext
               items={visibleItems.map((item) => item.id)}
@@ -275,6 +363,13 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
           </DndContext>
         )}
       </div>
+      {ghost &&
+        createPortal(
+          <div className="todo-editor__drag-ghost" style={{ left: ghost.x, top: ghost.y }}>
+            {ghost.text}
+          </div>,
+          document.body,
+        )}
       <div className="todo-editor__add-row">
         <input
           type="text"

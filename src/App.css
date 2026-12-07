@@ -1909,3 +1909,23 @@ body {
 .markdown-editor .milkdown .ProseMirror .link-label-hidden {
   display: none;
 }
+
+/* Follows the pointer while a to-do item is dragged out of its list (e.g.
+   onto another to-do list in the tree) — see TodoEditor. */
+.todo-editor__drag-ghost {
+  position: fixed;
+  z-index: 1000;
+  transform: translate(12px, -50%);
+  max-width: 260px;
+  padding: 4px 10px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+  font-size: 13px;
+}
