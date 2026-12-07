@@ -2,6 +2,12 @@ import { appDataDir, join } from "@tauri-apps/api/path";
 import { exists, mkdir, readTextFile, writeTextFile } from "@tauri-apps/plugin-fs";
 import type { DocumentSource } from "./documentSource";
 
+/** A recently opened document. Drive entries drop `revisionId`, which goes
+ * stale; it's fetched fresh when the file is reopened. */
+export type RecentSource =
+  | { kind: "local"; path: string }
+  | { kind: "drive"; fileId: string; name: string };
+
 /**
  * Small local-only app state, kept separate from the portable `.tonote`
  * document so it doesn't sync/conflict across machines and doesn't pollute
@@ -18,10 +24,13 @@ export interface Prefs {
   recentEmojis: string[];
   /** Words added to the spell-check dictionary, sorted. */
   customDictionaryWords: string[];
+  /** Recently opened documents, most recent first, capped at MAX_RECENT_SOURCES. */
+  recentSources: RecentSource[];
 }
 
 export const MAX_RECENT_BACKGROUND_IMAGE_URLS = 15;
 export const MAX_RECENT_EMOJIS = 18;
+export const MAX_RECENT_SOURCES = 10;
 
 export function defaultPrefs(): Prefs {
   return {
@@ -30,6 +39,7 @@ export function defaultPrefs(): Prefs {
     recentBackgroundImageUrls: [],
     recentEmojis: [],
     customDictionaryWords: [],
+    recentSources: [],
   };
 }
 
@@ -61,6 +71,10 @@ export async function loadPrefs(): Promise<Prefs> {
     // lastOpenedSource yet.
     if (!merged.lastOpenedSource && typeof parsed.lastOpenedFilePath === "string") {
       merged.lastOpenedSource = { kind: "local", path: parsed.lastOpenedFilePath };
+    }
+    // Prefs from before the recent-files list: seed it with the last file.
+    if (!Array.isArray(parsed.recentSources) && merged.lastOpenedSource) {
+      merged.recentSources = [toRecentSource(merged.lastOpenedSource)];
     }
     return merged;
   } catch {
@@ -131,5 +145,35 @@ export function withRecentEmoji(prefs: Prefs, emoji: string): Prefs {
   return {
     ...prefs,
     recentEmojis: [emoji, ...deduped].slice(0, MAX_RECENT_EMOJIS),
+  };
+}
+
+export function toRecentSource(source: DocumentSource): RecentSource {
+  return source.kind === "local"
+    ? { kind: "local", path: source.path }
+    : { kind: "drive", fileId: source.fileId, name: source.name };
+}
+
+/** Identity of a recent entry. Local paths compare case-insensitively and
+ * ignore slash direction, so the same file picked two ways isn't listed twice. */
+export function recentSourceKey(source: RecentSource | DocumentSource): string {
+  return source.kind === "local"
+    ? `local:${source.path.replace(/\\/g, "/").toLowerCase()}`
+    : `gdrive:${source.fileId}`;
+}
+
+/** Moves `source` to the front of the recent-documents list (adding it if
+ * new), deduped, capped at MAX_RECENT_SOURCES. */
+export function withRecentSource(prefs: Prefs, source: DocumentSource): Prefs {
+  const entry = toRecentSource(source);
+  const key = recentSourceKey(entry);
+  const rest = prefs.recentSources.filter((r) => recentSourceKey(r) !== key);
+  return { ...prefs, recentSources: [entry, ...rest].slice(0, MAX_RECENT_SOURCES) };
+}
+
+export function withoutRecentSources(prefs: Prefs, keys: Set<string>): Prefs {
+  return {
+    ...prefs,
+    recentSources: prefs.recentSources.filter((r) => !keys.has(recentSourceKey(r))),
   };
 }

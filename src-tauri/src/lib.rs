@@ -20,6 +20,17 @@ fn get_startup_arg() -> Option<String> {
     std::env::args().nth(1)
 }
 
+// Which of `paths` exist on disk — used to prune the recent-files list.
+// Done here rather than with the fs plugin's `exists`, which fails for paths
+// outside its scope and so can't tell "missing" from "not allowed".
+#[tauri::command]
+fn paths_exist(paths: Vec<String>) -> Vec<bool> {
+    paths
+        .iter()
+        .map(|p| std::path::Path::new(p).exists())
+        .collect()
+}
+
 // Shows a JS-built context menu (by resource id) at a logical point in the
 // window, or at the cursor. Replaces the JS `Menu.popup()`, whose built-in
 // command keeps the webview's resource-table lock held for as long as the
@@ -95,6 +106,7 @@ pub fn run() {
             drive::clear_drive_refresh_token,
             open_new_instance,
             get_startup_arg,
+            paths_exist,
             popup_context_menu,
             fetch_image_bytes,
         ])

@@ -94,6 +94,62 @@ body {
   margin-top: 16px;
 }
 
+.welcome-screen__recent {
+  margin-top: 28px;
+  text-align: left;
+}
+
+.welcome-screen__recent-title {
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin: 0 0 6px 8px;
+}
+
+.welcome-screen__recent-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 8px;
+  border: none;
+  border-radius: 6px;
+  background: none;
+  color: var(--text);
+  font-size: 0.85rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.welcome-screen__recent-item:hover {
+  background: var(--bg-subtle);
+}
+
+.welcome-screen__recent-item svg {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+
+.welcome-screen__recent-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.welcome-screen__recent-name,
+.welcome-screen__recent-detail {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.welcome-screen__recent-detail {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+}
+
 /* Buttons */
 
 .button {

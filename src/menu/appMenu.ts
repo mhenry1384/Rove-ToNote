@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Menu, MenuItem, PredefinedMenuItem, Submenu } from "@tauri-apps/api/menu";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { message, open, save } from "@tauri-apps/plugin-dialog";
@@ -9,6 +10,7 @@ import { useBackupStore } from "../stores/useBackupStore";
 import { useAboutStore } from "../stores/useAboutStore";
 import { getActiveMarkdownView } from "../components/NoteEditor/activeMarkdownEditor";
 import { sortLines } from "../components/NoteEditor/sortLines";
+import type { RecentSource } from "../document/prefs";
 
 const FILE_FILTERS = [{ name: "Rove ToNote Document", extensions: ["tonote"] }];
 
@@ -56,6 +58,43 @@ export async function handleOpen(): Promise<void> {
   } catch (err) {
     await reportError("Couldn't open that file.", err);
   }
+}
+
+/** Opens a document from the recent-files list. A local file that's gone is
+ * dropped from the list instead of being reported as a read error. */
+export async function handleOpenRecent(entry: RecentSource): Promise<void> {
+  await flushIfDirty();
+  if (entry.kind === "local") {
+    const [found] = await invoke<boolean[]>("paths_exist", { paths: [entry.path] }).catch(() => [true]);
+    if (!found) {
+      await usePrefsStore.getState().removeRecentSources([entry]);
+      await reportError("That file no longer exists, so it was removed from the recent files list.", entry.path);
+      return;
+    }
+    try {
+      await useDocumentStore.getState().openDocument(entry.path);
+      await usePrefsStore.getState().setLastOpenedSource({ kind: "local", path: entry.path });
+    } catch (err) {
+      await reportError("Couldn't open that file.", err);
+    }
+    return;
+  }
+  try {
+    if (!useDriveStore.getState().isSignedIn) {
+      await useDriveStore.getState().signIn();
+    }
+    await useDocumentStore.getState().openFromDrive(entry.fileId, entry.name);
+    const source = useDocumentStore.getState().source;
+    if (source?.kind === "drive") {
+      await usePrefsStore.getState().setLastOpenedSource(source);
+    }
+  } catch (err) {
+    await reportError("Couldn't open that Google Drive file.", err);
+  }
+}
+
+export function recentSourceLabel(entry: RecentSource): string {
+  return entry.kind === "local" ? entry.path : `${entry.name} (Google Drive)`;
 }
 
 export async function handleSave(): Promise<void> {
@@ -202,6 +241,67 @@ function watchDriveAuthState(): void {
   });
 }
 
+let recentMenu: Submenu | null = null;
+let recentItemCounter = 0;
+let recentRebuild: Promise<void> = Promise.resolve();
+
+async function buildRecentItems(): Promise<(MenuItem | PredefinedMenuItem)[]> {
+  const recent = usePrefsStore.getState().prefs.recentSources;
+  if (recent.length === 0) {
+    return [
+      await MenuItem.new({
+        id: `file-recent-none-${++recentItemCounter}`,
+        text: "No Recent Files",
+        enabled: false,
+      }),
+    ];
+  }
+  // On Windows "&" marks a menu item's shortcut letter and "&&" shows a
+  // literal one, as in a folder named "Notes & Lists".
+  const isWindows = /Windows/.test(navigator.userAgent);
+  const items: (MenuItem | PredefinedMenuItem)[] = [];
+  for (const entry of recent) {
+    const label = recentSourceLabel(entry);
+    items.push(
+      await MenuItem.new({
+        id: `file-recent-${++recentItemCounter}`,
+        text: isWindows ? label.replace(/&/g, "&&") : label,
+        action: () => void handleOpenRecent(entry),
+      }),
+    );
+  }
+  items.push(await PredefinedMenuItem.new({ item: "Separator" }));
+  items.push(
+    await MenuItem.new({
+      id: `file-recent-clear-${++recentItemCounter}`,
+      text: "Clear Recent Files",
+      action: () => void usePrefsStore.getState().clearRecentSources(),
+    }),
+  );
+  return items;
+}
+
+/** Rebuilds the Open Recent submenu whenever the recent-files list changes.
+ * Rebuilds run one at a time so two quick changes can't interleave items. */
+function watchRecentSources(): void {
+  usePrefsStore.subscribe((state, prevState) => {
+    if (state.prefs.recentSources === prevState.prefs.recentSources) return;
+    recentRebuild = recentRebuild.then(async () => {
+      const menu = recentMenu;
+      if (!menu) return;
+      try {
+        const items = await buildRecentItems();
+        for (const old of await menu.items()) {
+          await menu.remove(old);
+        }
+        await menu.append(items);
+      } catch (err) {
+        console.error("Failed to rebuild the Open Recent menu:", err);
+      }
+    });
+  });
+}
+
 let menuInstalled = false;
 
 export async function installAppMenu(): Promise<void> {
@@ -244,6 +344,11 @@ export async function installAppMenu(): Promise<void> {
     action: () => handleUndoDelete(),
   });
 
+  recentMenu = await Submenu.new({
+    text: "Open Recent",
+    items: await buildRecentItems(),
+  });
+
   const isMac = /Mac/.test(navigator.userAgent);
 
   const fileMenu = await Submenu.new({
@@ -261,6 +366,7 @@ export async function installAppMenu(): Promise<void> {
         accelerator: "CmdOrCtrl+O",
         action: () => void handleOpen(),
       }),
+      recentMenu,
       saveMenuItem,
       await MenuItem.new({
         id: "file-save-as",
@@ -372,4 +478,5 @@ export async function installAppMenu(): Promise<void> {
   watchDriveAuthState();
   watchDeletedStack();
   watchDocumentSource();
+  watchRecentSources();
 }

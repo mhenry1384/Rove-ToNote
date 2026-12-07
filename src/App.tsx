@@ -18,6 +18,7 @@ import {
   handleNew,
   handleOpen,
   handleOpenFromDrive,
+  handleOpenRecent,
   handleSave,
 } from "./menu/appMenu";
 import { WelcomeScreen } from "./components/Welcome/WelcomeScreen";
@@ -44,6 +45,7 @@ function App() {
   const loadError = useDocumentStore((s) => s.loadError);
   const driveSyncStatus = useDocumentStore((s) => s.driveSyncStatus);
   const isVaultUnlocked = useVaultStore((s) => s.isUnlocked);
+  const recentSources = usePrefsStore((s) => s.prefs.recentSources);
   const sourceKey = source ? docKey(source) : null;
 
   useEffect(() => {
@@ -57,6 +59,13 @@ function App() {
       await installAppMenu();
       startBackupScheduler();
       await usePrefsStore.getState().load();
+      // Drop recent files that have since been moved or deleted, once per
+      // launch, in the background — the list is settled long before anyone
+      // opens it.
+      void usePrefsStore
+        .getState()
+        .pruneMissingRecentSources()
+        .catch((err) => console.error("Failed to check recent files:", err));
       await useDriveStore.getState().restoreSession();
 
       // An instance opened to view a backup (see BackupListModal) is
@@ -160,6 +169,8 @@ function App() {
           onNew={() => void handleNew()}
           onOpen={() => void handleOpen()}
           onOpenFromDrive={() => void handleOpenFromDrive()}
+          recentSources={recentSources}
+          onOpenRecent={(entry) => void handleOpenRecent(entry)}
           loadError={loadError}
         />
         <DriveFilePicker />

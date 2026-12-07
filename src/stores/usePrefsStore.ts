@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { invoke } from "@tauri-apps/api/core";
 import {
   defaultPrefs,
   isNoteExpanded,
@@ -9,7 +10,11 @@ import {
   withRecentBackgroundImageUrl,
   withRecentEmoji,
   withoutRecentBackgroundImageUrl,
+  withoutRecentSources,
+  withRecentSource,
+  recentSourceKey,
   type Prefs,
+  type RecentSource,
 } from "../document/prefs";
 import type { DocumentSource } from "../document/documentSource";
 
@@ -17,7 +22,13 @@ interface PrefsState {
   prefs: Prefs;
   isLoaded: boolean;
   load: () => Promise<void>;
+  /** Also moves the source to the top of the recent-documents list. */
   setLastOpenedSource: (source: DocumentSource | null) => Promise<void>;
+  removeRecentSources: (sources: RecentSource[]) => Promise<void>;
+  clearRecentSources: () => Promise<void>;
+  /** Drops local recent files that no longer exist on disk. Drive entries
+   * are kept: checking them needs a network round-trip and a sign-in. */
+  pruneMissingRecentSources: () => Promise<void>;
   isExpanded: (docKey: string, noteId: string) => boolean;
   setExpanded: (
     docKey: string,
@@ -40,9 +51,32 @@ export const usePrefsStore = create<PrefsState>((set, get) => ({
   },
 
   setLastOpenedSource: async (source) => {
-    const next = { ...get().prefs, lastOpenedSource: source };
+    const base = { ...get().prefs, lastOpenedSource: source };
+    const next = source ? withRecentSource(base, source) : base;
     set({ prefs: next });
     await savePrefs(next);
+  },
+
+  removeRecentSources: async (sources) => {
+    if (sources.length === 0) return;
+    const next = withoutRecentSources(get().prefs, new Set(sources.map(recentSourceKey)));
+    set({ prefs: next });
+    await savePrefs(next);
+  },
+
+  clearRecentSources: async () => {
+    const next = { ...get().prefs, recentSources: [] };
+    set({ prefs: next });
+    await savePrefs(next);
+  },
+
+  pruneMissingRecentSources: async () => {
+    const local = get().prefs.recentSources.filter((r) => r.kind === "local");
+    if (local.length === 0) return;
+    // Checked in Rust: the fs plugin's scope would report a file outside it
+    // as missing, which would wrongly drop it from the list.
+    const found = await invoke<boolean[]>("paths_exist", { paths: local.map((r) => r.path) });
+    await get().removeRecentSources(local.filter((_, i) => found[i] === false));
   },
 
   isExpanded: (docKey, noteId) => isNoteExpanded(get().prefs, docKey, noteId),
