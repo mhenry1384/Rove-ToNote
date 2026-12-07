@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Plus, Trash2, X } from "lucide-react";
 import {
@@ -82,10 +82,20 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
   const [draftText, setDraftText] = useState("");
   const [showCompleted, setShowCompleted] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
+  const addInputRef = useRef<HTMLTextAreaElement>(null);
   const [pendingScrollId, setPendingScrollId] = useState<string | null>(null);
   const [undoStack, setUndoStack] = useState<Deletion[]>(
     () => undoStacksByNoteId.get(noteId) ?? [],
   );
+
+  // The add box grows to fit its text as it wraps (the list above shrinks
+  // to make room, so it grows upward), up to the CSS max-height.
+  useLayoutEffect(() => {
+    const el = addInputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`;
+  }, [draftText]);
 
   useEffect(() => {
     undoStacksByNoteId.set(noteId, undoStack);
@@ -371,12 +381,14 @@ export function TodoEditor({ noteId, content, onChange }: TodoEditorProps) {
           document.body,
         )}
       <div className="todo-editor__add-row">
-        <input
-          type="text"
+        <textarea
+          ref={addInputRef}
+          rows={1}
           className="todo-editor__add-input"
           placeholder="Add a task…"
           value={draftText}
-          onChange={(e) => setDraftText(e.target.value)}
+          // A task is a single line (Enter adds it), so pasted line breaks become spaces.
+          onChange={(e) => setDraftText(e.target.value.replace(/[\r\n]+/g, " "))}
           onKeyDown={(e) => {
             if (e.key === "Enter") {
               e.preventDefault();
