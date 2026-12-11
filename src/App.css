@@ -1065,6 +1065,18 @@ body {
   --prosemirror-virtual-cursor-color: var(--accent);
 }
 
+/* At the edge of a link (or other mark), Crepe's virtual cursor draws a
+   hook with an underline to show which side of the mark the caret is on.
+   That reads as a stray blinking underline, so draw a plain caret there. */
+.markdown-editor .milkdown .ProseMirror .prosemirror-virtual-cursor-left,
+.markdown-editor .milkdown .ProseMirror .prosemirror-virtual-cursor-right {
+  width: 0;
+  transform: translate(-1px);
+  border-left: 2px solid var(--prosemirror-virtual-cursor-color);
+  border-right: none;
+  border-bottom: none;
+}
+
 .markdown-editor .milkdown .ProseMirror *::selection {
   background: color-mix(in srgb, var(--accent), transparent 65%);
 }
