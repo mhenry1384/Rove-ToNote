@@ -4,7 +4,7 @@ import { commandsCtx, editorViewCtx, editorViewOptionsCtx } from "@milkdown/kit/
 import type { EditorView } from "@milkdown/kit/prose/view";
 import { getActiveMarkdownView, setActiveMarkdownView } from "./activeMarkdownEditor";
 import { EmojiPicker } from "./EmojiPicker";
-import { wrapInHeadingCommand } from "@milkdown/kit/preset/commonmark";
+import { linkSchema, wrapInHeadingCommand } from "@milkdown/kit/preset/commonmark";
 import { Fragment, Slice } from "@milkdown/kit/prose/model";
 import { $prose, $shortcut } from "@milkdown/kit/utils";
 import { createSpellCheckPlugin } from "./spellCheckPlugin";
@@ -205,6 +205,10 @@ export function MarkdownEditor({
     crepe.editor.use(tableContextMenu);
     startSpellChecker();
     crepe.editor.config((ctx) => {
+      // Text typed right after a link (e.g. a pasted URL at the end of a
+      // line) shouldn't become part of the link's label. ProseMirror marks
+      // are inclusive by default, so the link would otherwise grow.
+      ctx.update(linkSchema.key, (prev) => (c) => ({ ...prev(c), inclusive: false }));
       ctx.update(editorViewOptionsCtx, (prev) => ({
         ...prev,
         handlePaste: (view, event, slice) =>
