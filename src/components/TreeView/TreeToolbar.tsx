@@ -1,6 +1,8 @@
 import { FilePlus, FolderPlus, KeyRound, ListPlus, Trash2 } from "lucide-react";
 import { useDocumentStore } from "../../document/documentStore";
 import { useSelectionStore } from "../../stores/useSelectionStore";
+import { usePrefsStore } from "../../stores/usePrefsStore";
+import { docKey } from "../../document/documentSource";
 import { useTreeFilterStore } from "../../stores/useTreeFilterStore";
 import { addNoteWithRename, deleteNoteWithUndo } from "../../document/noteActions";
 import type { NoteType } from "../../document/types";
@@ -12,6 +14,14 @@ export function TreeToolbar() {
   async function handleAdd(type: NoteType) {
     const doc = useDocumentStore.getState().doc;
     const selected = doc?.notes.find((n) => n.id === selectedNoteId);
+    // A selected folder receives the new item inside it (expanded so it's
+    // visible); otherwise it lands next to the selected note.
+    if (selected?.type === "folder") {
+      const source = useDocumentStore.getState().source;
+      if (source) void usePrefsStore.getState().setExpanded(docKey(source), selected.id, true);
+      addNoteWithRename(selected.id, type);
+      return;
+    }
     addNoteWithRename(selected?.parentId ?? null, type);
   }
 
